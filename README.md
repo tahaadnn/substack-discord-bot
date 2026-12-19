@@ -1,40 +1,81 @@
-# Substack Explore → Discord Daily Poster (Random)
+# Curated Sources → Discord Daily Poster
 
-يختار السكريبت مجلة **عشوائية يومياً** من صفحة استكشاف ستاباك (`https://substack.com/explore`)، يجلب أحدث مقالة منها، وينشرها في قناة ديسكورد عبر ويبهوك.
+بوت يومي ينشر مقالة مترجمة إلى العربية من **مصادر مختارة وموثوقة** في ثلاثة مجالات: **الطب**، **الثقافة**، و**الدين الإسلامي**.
+
+## المصادر المختارة (Catalog)
+
+### الطب (Medicine)
+- Your Local Epidemiologist
+- Inside Medicine
+- Ground Truths — Eric Topol
+- Sensible Medicine
+- StayCurious Metabolism
+- Health Nerd
+
+### الثقافة (Culture)
+- Culture Study
+- The Intrinsic Perspective
+- Waking Fiction
+- Footnotes and Tangents
+- Res Obscura
+- The Honest Broker
+- The Marginalian
+- History, Etc — Dan Jones
+- The Booker Prizes
+
+### الدين الإسلامي (Islam)
+- Quran Mind Maps
+- Calmed By Quran
+- Islamic Psychology
+- Islamic Discourse
+- The Great Books of Islam
+- Quran Researcher
+- Salim Badat
+- Fikriyya
+- The Quran Notes Newsletter
+- Muslim Writers' Salon
+- Yaqeen Newsletter
+- Islam and Neuroscience
+
+## كيف يعمل
+
+1. يختار فئة عشوائية (طب / ثقافة / إسلام) ثم مصدراً عشوائياً لم يُنشر منه خلال آخر 14 يوماً (قابل للتغيير عبر `COOLDOWN_DAYS`).
+2. يجلب أحدث مقالة من تغذية RSS للمصدر (مع محاولة جلب صفحة المقالة إذا كان النص قصيراً).
+3. يتجاوز المقالات القصيرة/المقفلة (أقل من 700 حرف) ويجرب مصدراً آخر.
+4. يترجم العنوان ومقتطفاً طويلاً (حتى 20 سطراً) إلى العربية عبر Google Translate.
+5. ينشر الرسالة كـ Discord Embed أنيق:
+   - **Author:** اسم المصدر مع شعاره
+   - **Title:** العنوان بالعربية (يفتح المقالة عند النقر)
+   - **Description:** المقتطف بالعربية + `Read more →`
+   - **Thumbnail:** صورة غلاف المقالة
+   - **Footer:** `Medicine / Culture / Islam • Daily Read`
+   - **Color:** أزرق للطب، برتقالي للثقافة، أخضر للإسلام
+6. يحفظ الحالة في `posted.json` (المصدر، المقالة، التاريخ، الفئة).
 
 ## الملفات
 
 - `send_articles.py` — السكريبت الرئيسي
-- `.github/workflows/daily.yml` — مهمة مجدولة في GitHub Actions (يومياً الساعة 09:00 بالتوقيت العالمي)
-- `requirements.txt` — المكتبات المطلوبة
-- `posted.json` — يُنشأ تلقائياً لتذكر المجلات التي تم النشر منها (لتجنب التكرار)
+- `.github/workflows/daily.yml` — مهمة GitHub Actions (يومياً 09:00 UTC)
+- `requirements.txt` — المكتبات المطلوبة (`feedparser`, `requests`, `beautifulsoup4`, `lxml`)
+- `posted.json` — يُنشأ تلقائياً لتخزين حالة النشر
 - `README.md` — هذا الملف
 
 ## الإعداد على GitHub
 
-1. أنشئ مستودعاً جديداً على GitHub وارفع هذه الملفات إليه.
-2. اذهب إلى **Settings → Secrets and variables → Actions** وأضف هذه الأسرار:
+1. ارفع الملفات إلى مستودع على GitHub.
+2. **Settings → Secrets and variables → Actions** وأضف:
 
-| السر | القيمة | mandatory |
-|------|--------|-----------|
-| `WEBHOOK_URL` | رابط ويبهوك ديسكورد الخاص بك | نعم |
-| `PAT` | رمز دخول شخصي من GitHub بصلاحية `repo` (لحفظ `posted.json`) | نعم |
-| `EXPLORE_URL` | رابط صفحة الاستكشاف (افتراضي: `https://substack.com/explore`) | لا |
+| السر | القيمة | مطلوب |
+|------|--------|-------|
+| `WEBHOOK_URL` | رابط ويبهوك ديسكورد | نعم |
+| `COOLDOWN_DAYS` | عدد الأيام قبل إعادة استخدام نفس المصدر (افتراضي: `14`) | لا |
 
-3. أنشئ رمز (PAT): **Settings → Developer settings → Personal access tokens → Tokens (classic)** → اختر صلاحية `repo` → انسخه.
-4. اذهب إلى تبويب **Actions** في مستودعك وشغّل السيرفر يدوياً (`Run workflow`) لتجربته، أو اتركه يعمل تلقائياً يومياً.
-
-## كيف يعمل
-
-1. يجلب صفحة `https://substack.com/explore`
-2. يستخرج روابط المجلات المتاحة
-3. يختار مجلة عشوائية من القائمة
-4. يجلب تغذيتها (RSS) ويأخذ أحدث مقالة
-5. ينشر العنوان، الملخص، والرابط في ديسكورد
-6. يسجل المجلة في `posted.json` بحيث لا تُعاد الاختيار من نفس المجلة قريباً
+3. لا حاجة إلى `PAT` — الـ workflow يستخدم `GITHUB_TOKEN` التلقائي مع صلاحية `contents: write`.
+4. شغّل يدوياً من **Actions → Daily Random Substack to Discord → Run workflow**.
 
 ## ملاحظات
 
-- صفحة استكشاف ستاباك تُعرض جزئياً عبر جافاسكريبت، لذا قد لا يظهر كل المجلات في كل مرة. يعتمد السكريبت على ما يرد من الخادم مباشرة.
-- السkript ينشر **مقالة واحدة فقط يومياً**.
-- يمكنك تغيير التوقيت بتعديل سطر `cron` في ملف `.github/workflows/daily.yml`.
+- إذا كانت كل المصادر في فترة الانتظار، يختار البوت الأقدم نشراً حتى لا يتوقف النشر اليومي.
+- إذا فشلت الترجمة، يُنشر النص الأصلي كبديل.
+- GitHub يعطّل workflows المجدولة بعد 60 يوماً من عدم وجود أي commit في المستودع؛ البوت يرفع commit لـ `posted.json` مع كل نشر ناجح فيبقي المستودع نشطاً.
+- لتعديل قائمة المصادر: حرّر قاموس `CATALOG` في `send_articles.py`.
