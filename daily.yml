@@ -1,0 +1,40 @@
+name: Daily Random Substack to Discord
+
+on:
+  schedule:
+    # Runs every day at 09:00 UTC (change the cron if you want another time)
+    - cron: '0 9 * * *'
+  workflow_dispatch:  # lets you run it manually from GitHub
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.PAT }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run random article poster
+        env:
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+          EXPLORE_URL: ${{ secrets.EXPLORE_URL }}
+        run: python send_articles.py
+
+      - name: Commit posted state (avoid duplicates)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin https://x-access-token:${{ secrets.PAT }}@github.com/${{ github.repository }}.git
+          git add posted.json
+          git commit -m "chore: update posted articles state" || echo "No changes to commit"
+          git push
