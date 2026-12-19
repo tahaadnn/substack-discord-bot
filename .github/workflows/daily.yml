@@ -6,18 +6,18 @@ on:
     - cron: '0 9 * * *'
   workflow_dispatch:  # lets you run it manually from GitHub
 
+permissions:
+  contents: write
+
 jobs:
   post:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.PAT }}
-          fetch-depth: 0
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
@@ -33,8 +33,15 @@ jobs:
       - name: Commit posted state (avoid duplicates)
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin https://x-access-token:${{ secrets.PAT }}@github.com/${{ github.repository }}.git
-          git add posted.json
-          git commit -m "chore: update posted articles state" || echo "No changes to commit"
-          git push
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f posted.json ]; then
+            git add posted.json
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: update posted articles state"
+              git push
+            else
+              echo "No changes to commit"
+            fi
+          else
+            echo "No posted.json file created"
+          fi
