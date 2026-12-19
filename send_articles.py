@@ -1,9 +1,10 @@
 """
-Substack Random Explorer -> Discord Daily Poster (API-based)
+Substack / Official Sources -> Discord Daily Poster (Curated)
 
-يختار موضوعاً عشوائياً، يبحث في ستاباك عن مجلات منشورة في هذا الموضوع،
-يختار مجلة عشوائية، يجلب أحدث مقالة منها عبر تغذية RSS، يترجم العنوان
-ومقتطفاً طويلاً من نص المقالة إلى العربية، ثم ينشرها في ديسكورد.
+قائمة مختارة من المصادر الموثوقة في ثلاثة مجالات: الطب، الثقافة، والدين الإسلامي.
+كل يوم يختار مجلة/مصدراً عشوائياً لم يُنشر منه مؤخراً، يجلب أحدث مقالة عبر
+تغذية RSS، يترجم العنوان ومقتطفاً طويلاً من نص المقالة إلى العربية،
+ثم ينشرها في ديسكورد على شكل Embed أنيق.
 """
 
 import datetime
@@ -20,20 +21,55 @@ import requests
 from bs4 import BeautifulSoup
 
 WEBHOOK_URL = os.environ["WEBHOOK_URL"]
-TOPICS = [
-    t.strip()
-    for t in (os.environ.get("TOPICS") or "islam,islamic,muslim,quran,culture,history,philosophy").split(",")
-    if t.strip()
-]
-SEARCH_URL = "https://substack.com/api/v1/publication/search"
-TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
+
+# (الاسم، رابط التغذية RSS)
+CATALOG = {
+    "medicine": [
+        ("Your Local Epidemiologist", "https://yourlocalepidemiologist.substack.com/feed"),
+        ("Inside Medicine", "https://insidemedicine.substack.com/feed"),
+        ("Ground Truths — Eric Topol", "https://erictopol.substack.com/feed"),
+        ("Sensible Medicine", "https://www.sensible-med.com/feed"),
+        ("StayCurious Metabolism", "https://staycuriousmetabolism.substack.com/feed"),
+        ("Health Nerd", "https://gidmk.substack.com/feed"),
+    ],
+    "culture": [
+        ("Culture Study", "https://annehelen.substack.com/feed"),
+        ("The Intrinsic Perspective", "https://www.theintrinsicperspective.com/feed"),
+        ("Waking Fiction", "https://wakingfiction.substack.com/feed"),
+        ("Footnotes and Tangents", "https://footnotesandtangents.substack.com/feed"),
+        ("Res Obscura", "https://resobscura.substack.com/feed"),
+        ("The Honest Broker", "https://www.honest-broker.com/feed"),
+        ("The Marginalian", "https://www.themarginalian.org/feed"),
+        ("History, Etc — Dan Jones", "https://danjones.substack.com/feed"),
+        ("The Booker Prizes", "https://thebookerprizes.substack.com/feed"),
+    ],
+    "islam": [
+        ("Quran Mind Maps", "https://quranmindmaps.substack.com/feed"),
+        ("Calmed By Quran", "https://calmedbyquran.substack.com/feed"),
+        ("Islamic Psychology", "https://islamicpsychologyblog.substack.com/feed"),
+        ("Islamic Discourse", "https://islamicdiscourse.substack.com/feed"),
+        ("The Great Books of Islam", "https://islamicbooks.substack.com/feed"),
+        ("Quran Researcher", "https://quranresearcher.substack.com/feed"),
+        ("Salim Badat", "https://salimbadat.substack.com/feed"),
+        ("Fikriyya", "https://fikriyya.substack.com/feed"),
+        ("The Quran Notes Newsletter", "https://thequrannotesnewsletter.substack.com/feed"),
+        ("Muslim Writers' Salon", "https://muslimwriterssalon.substack.com/feed"),
+        ("Yaqeen Newsletter", "https://yaqeennewsletter.substack.com/feed"),
+        ("Islam and Neuroscience", "https://islamandneuroscience.substack.com/feed"),
+    ],
+}
+
+CATEGORY_LABELS = {"medicine": "Medicine", "culture": "Culture", "islam": "Islam"}
+CATEGORY_COLORS = {"medicine": 0x0EA5E9, "culture": 0xD97706, "islam": 0x2E7D32}
+
 STATE_FILE = pathlib.Path("posted.json")
-SOURCE_CHARS = 2600      # كمية النص الإنجليزي المرسلة للترجمة
+TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
+SOURCE_CHARS = 2600      # كمية النص الأصلي المرسلة للترجمة
+MIN_SOURCE_CHARS = 700   # أقل طول مقبول لنص المقالة (نتجاوز المقالات القصيرة/المقفلة)
 LINE_WIDTH = 70          # عرض السطر بعد الترجمة
 MAX_LINES = 20           # أقصى عدد أسطر للمقتطف
-MAX_MESSAGE = 1950       # أقل من حد ديسكورد (2000)
 MAX_ATTEMPTS = 12
-COOLDOWN_DAYS = int(os.environ.get("COOLDOWN_DAYS") or 60)
+COOLDOWN_DAYS = int(os.environ.get("COOLDOWN_DAYS") or 14)
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -41,24 +77,15 @@ USER_AGENT = (
 )
 
 session = requests.Session()
-session.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"})
-PAGE_HEADERS = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9,ar;q=0.8",
-}
-API_HEADERS = {
-    "Accept": "application/json, text/plain, */*",
-    "Referer": "https://substack.com/explore",
-    "Origin": "https://substack.com",
-}
+session.headers.update({"User-Agent": USER_AGENT})
 
 
-def warm_up():
-    """زيارة صفحة الاستكشاف أولاً للحصول على ملفات تعريف الارتباط اللازمة للبحث."""
-    try:
-        session.get("https://substack.com/explore", headers=PAGE_HEADERS, timeout=30)
-    except Exception as exc:
-        print(f"Warm-up request failed: {exc}")
+def all_publications():
+    pubs = []
+    for category, items in CATALOG.items():
+        for name, feed in items:
+            pubs.append({"name": name, "feed": feed, "category": category})
+    return pubs
 
 
 def load_posted():
@@ -74,38 +101,38 @@ def save_posted(data):
     STATE_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def post_to_discord(content: str):
-    resp = session.post(WEBHOOK_URL, json={"content": content}, timeout=30)
+def post_to_discord(embed: dict):
+    resp = session.post(WEBHOOK_URL, json={"embeds": [embed]}, timeout=30)
     resp.raise_for_status()
 
 
-def recently_posted(base: str, posted: dict, now) -> bool:
-    entry = posted.get(base)
-    if not isinstance(entry, dict):
-        return False
-    ts = entry.get("posted_at")
-    if not ts:
-        return False
+def parse_dt(ts: str):
     try:
         dt = datetime.datetime.fromisoformat(ts)
-        return (now - dt).days < COOLDOWN_DAYS
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt
     except Exception:
+        return None
+
+
+def recently_posted(feed_url: str, posted: dict, now) -> bool:
+    entry = posted.get(feed_url)
+    if not isinstance(entry, dict):
         return False
+    dt = parse_dt(entry.get("posted_at", ""))
+    if not dt:
+        return False
+    return (now - dt).days < COOLDOWN_DAYS
 
 
-def search_publications(query: str):
-    """يبحث عن مجلات ستاباك ضمن موضوع معين عبر واجهة البحث العامة."""
-    for attempt in range(3):
-        try:
-            resp = session.get(SEARCH_URL, params={"query": query}, headers=API_HEADERS, timeout=30)
-            resp.raise_for_status()
-            results = resp.json().get("results", [])
-            if results:
-                return results
-        except Exception as exc:
-            print(f"Search failed for '{query}' (attempt {attempt + 1}): {exc}")
-        time.sleep(2)
-    return []
+def last_posted_time(feed_url: str, posted: dict) -> datetime.datetime:
+    entry = posted.get(feed_url)
+    if isinstance(entry, dict):
+        dt = parse_dt(entry.get("posted_at", ""))
+        if dt:
+            return dt
+    return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
 
 
 def html_to_paragraphs(html: str):
@@ -124,12 +151,28 @@ def html_to_paragraphs(html: str):
     return paragraphs
 
 
+def get_cover_image(entry: dict, raw_html: str) -> str:
+    """يستخرج صورة الغلاف من التغذية أو من محتوى المقالة."""
+    for enc in entry.get("enclosures") or []:
+        href = enc.get("href", "")
+        if enc.get("type", "").startswith("image/") and href:
+            return href
+    soup = BeautifulSoup(raw_html or "", "html.parser")
+    img = soup.find("img")
+    if img and img.get("src"):
+        return img["src"]
+    return ""
+
+
 def get_latest_article(pub: dict):
-    """يجلب أحدث مقالة من تغذية RSS الخاصة بالمجلة مع نصها الكامل."""
-    base = (pub.get("base_url") or f"https://{pub.get('subdomain')}.substack.com").rstrip("/")
-    feed_url = base + "/feed"
+    """يجلب أحدث مقالة من تغذية RSS الخاصة بالمصدر مع نصها الكامل."""
+    feed_url = pub["feed"]
     try:
-        resp = session.get(feed_url, headers={"Accept": "application/xml, text/xml, */*"}, timeout=30)
+        resp = session.get(
+            feed_url,
+            headers={"Accept": "application/rss+xml, application/xml, text/xml, */*"},
+            timeout=30,
+        )
         resp.raise_for_status()
         feed = feedparser.parse(resp.content)
         if not feed.entries:
@@ -143,23 +186,35 @@ def get_latest_article(pub: dict):
             raw_html = entry.get("summary") or entry.get("description") or ""
 
         paragraphs = html_to_paragraphs(raw_html)
+        image_url = get_cover_image(entry, raw_html)
+        link = entry.get("link") or (feed.feed.get("link") or "")
+
         # إذا كان النص قصيراً جداً، نحاول جلب صفحة المقالة نفسها
-        if sum(len(p) for p in paragraphs) < 300:
+        if sum(len(p) for p in paragraphs) < 500 and link:
             try:
                 page = session.get(
-                    entry.get("link", base),
+                    link,
                     headers={"Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9"},
                     timeout=30,
                 )
                 page.raise_for_status()
                 soup = BeautifulSoup(page.text, "html.parser")
-                body = soup.select_one(".body.markup") or soup.select_one(".available-content")
+                body = (
+                    soup.select_one(".body.markup")
+                    or soup.select_one(".available-content")
+                    or soup.select_one(".entry-content")
+                    or soup.select_one("article")
+                )
                 if body:
                     page_paras = html_to_paragraphs(str(body))
                     if sum(len(p) for p in page_paras) > sum(len(p) for p in paragraphs):
                         paragraphs = page_paras
+                if not image_url:
+                    og = soup.select_one('meta[property="og:image"]')
+                    if og and og.get("content"):
+                        image_url = og["content"]
             except Exception as exc:
-                print(f"Page fetch failed for {entry.get('link', base)}: {exc}")
+                print(f"Page fetch failed for {link}: {exc}")
 
         # نأخذ أول مجموعة فقرات تكفي للترجمة ضمن حد SOURCE_CHARS
         source_parts, total = [], 0
@@ -169,15 +224,23 @@ def get_latest_article(pub: dict):
             source_parts.append(p)
             total += len(p)
 
+        logo = ""
+        image_meta = feed.feed.get("image")
+        if isinstance(image_meta, dict):
+            logo = image_meta.get("href") or ""
+
         return {
-            "title": entry.get("title", "").strip(),
+            "title": (entry.get("title") or "").strip(),
             "body_source": "\n".join(source_parts),
-            "link": entry.get("link", base),
-            "publication": pub.get("name", "") or base,
-            "base": base,
+            "link": link,
+            "publication": pub["name"],
+            "category": pub["category"],
+            "logo": logo,
+            "image": image_url,
+            "feed": feed_url,
         }
     except Exception as exc:
-        print(f"Feed failed for {base}: {exc}")
+        print(f"Feed failed for {feed_url}: {exc}")
         return None
 
 
@@ -206,8 +269,8 @@ def translate_to_arabic(text: str) -> str:
     return text
 
 
-def build_message(article: dict) -> str:
-    title_ar = translate_to_arabic(article["title"])[:200]
+def build_embed(article: dict) -> dict:
+    title_ar = translate_to_arabic(article["title"])[:250]
     body_ar = translate_to_arabic(article["body_source"])
 
     lines = []
@@ -220,68 +283,81 @@ def build_message(article: dict) -> str:
         lines = lines[:MAX_LINES]
         lines[-1] = lines[-1].rstrip() + " …"
 
-    head = f"**{title_ar}**\n\n"
-    tail = (
-        f"\n\nPublication: {article['publication']}\n"
-        f"Read more: <{article['link']}>\n\n"
-        f"#Islam #Culture #Substack"
-    )
-
-    budget = MAX_MESSAGE - len(head) - len(tail)
+    link = article["link"]
+    read_more = f"\n\n[Read more →]({link})"
+    budget = 4000 - len(read_more)  # حد وصف الإمبد 4096 حرف
     while lines and len("\n".join(lines)) > budget:
         lines.pop()
 
-    excerpt = "\n".join(lines)
-    return f"{head}{excerpt}{tail}"
+    category = article.get("category", "")
+    embed = {
+        "title": title_ar,
+        "url": link,
+        "description": "\n".join(lines) + read_more,
+        "color": CATEGORY_COLORS.get(category, 0x2E7D32),
+        "author": {"name": (article["publication"] or "Substack")[:250]},
+        "footer": {"text": f"{CATEGORY_LABELS.get(category, 'Daily')} • Daily Read"},
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    if article.get("logo"):
+        embed["author"]["icon_url"] = article["logo"]
+    image = article.get("image") or article.get("logo")
+    if image:
+        embed["thumbnail"] = {"url": image}
+    return embed
+
+
+def choose_candidates(posted: dict, now) -> list:
+    """يختار قائمة مرشحين: فئة عشوائية ثم مصادر عشوائية غير منشورة مؤخراً."""
+    pubs = all_publications()
+    available_by_cat = {
+        cat: [p for p in pubs if p["category"] == cat and not recently_posted(p["feed"], posted, now)]
+        for cat in CATALOG
+    }
+    cats_with = [c for c, v in available_by_cat.items() if v]
+
+    if cats_with:
+        cat = random.choice(cats_with)
+        pool = available_by_cat[cat][:]
+        random.shuffle(pool)
+        rest = [p for p in pubs if p not in pool]
+        random.shuffle(rest)
+        return pool + rest
+
+    # كل المصادر في فترة الانتظار: نختار الأقدم نشراً
+    ordered = sorted(pubs, key=lambda p: last_posted_time(p["feed"], posted))
+    print("All sources are in cooldown; reusing the least recently posted.")
+    return ordered
 
 
 def main():
-    warm_up()
     posted = load_posted()
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    queries = TOPICS[:]
-    random.shuffle(queries)
-
-    candidates = []
-    seen_bases = set()
-    for query in queries[:3]:
-        results = search_publications(query)
-        print(f"Topic '{query}': {len(results)} publications")
-        for pub in results:
-            base = (pub.get("base_url") or "").rstrip("/")
-            if not base or base in seen_bases:
-                continue
-            if not pub.get("has_posts") or pub.get("flagged_as_spam"):
-                continue
-            if recently_posted(base, posted, now):
-                continue
-            seen_bases.add(base)
-            candidates.append(pub)
-
-    print(f"Total fresh candidates: {len(candidates)}")
-    if not candidates:
-        print("No new publications found.")
-        return
-
-    random.shuffle(candidates)
+    candidates = choose_candidates(posted, now)
+    print(f"Attempting up to {MAX_ATTEMPTS} of {len(candidates)} sources...")
 
     for pub in candidates[:MAX_ATTEMPTS]:
-        print(f"Trying: {pub.get('name')} ({pub.get('base_url')})")
+        print(f"Trying [{pub['category']}] {pub['name']} ({pub['feed']})")
         article = get_latest_article(pub)
         if not article:
             continue
-        if (posted.get(article["base"]) or {}).get("link") == article["link"]:
+        if len(article["body_source"]) < MIN_SOURCE_CHARS:
+            print(f"  Article too short ({len(article['body_source'])} chars), skipping.")
+            continue
+        prev = posted.get(pub["feed"]) or {}
+        if prev.get("link") == article["link"]:
             print("  Latest article already posted, skipping.")
             continue
         try:
-            message = build_message(article)
-            post_to_discord(message)
+            embed = build_embed(article)
+            post_to_discord(embed)
             print(f"Posted: {article['title']}")
-            posted[article["base"]] = {
+            posted[pub["feed"]] = {
                 "title": article["title"],
                 "link": article["link"],
-                "publication": article["publication"],
+                "publication": pub["name"],
+                "category": pub["category"],
                 "posted_at": now.isoformat(),
             }
             save_posted(posted)
