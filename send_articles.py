@@ -15,7 +15,7 @@ import requests
 from bs4 import BeautifulSoup
 
 WEBHOOK_URL = os.environ["WEBHOOK_URL"]
-EXPLORE_URL = os.environ.get("EXPLORE_URL", "https://substack.com/explore")
+EXPLORE_URL = os.environ.get("EXPLORE_URL")
 STATE_FILE = pathlib.Path("posted.json")
 MAX_SUMMARY = 500
 USER_AGENT = (
